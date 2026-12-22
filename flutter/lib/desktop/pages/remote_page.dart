@@ -1251,10 +1251,16 @@ class _ImagePaintState extends State<ImagePaint> {
           : null;
       final image = _buildImage(context, m, c,
           eligible && texture != null && texture > 0 && nativeScale > 0);
-      return LayoutBuilder(builder: (layoutContext, _) {
-        _requestWaylandVideo(layoutContext, eligible ? displays.single : null,
+      return LayoutBuilder(builder: (layoutContext, constraints) {
+        final nativeArea = eligible && texture != null && texture > 0 &&
+            constraints.hasBoundedWidth && constraints.hasBoundedHeight;
+        _requestWaylandVideo(layoutContext, nativeArea ? displays.single : null,
             texture, adaptive: adaptive);
-        return image;
+        if (!nativeArea) return image;
+        // Keep the canvas bounds stable while switching the painter underneath.
+        return SizedBox.fromSize(
+            size: constraints.biggest,
+            child: Align(alignment: Alignment.topLeft, child: image));
       });
     });
   }
@@ -1418,7 +1424,15 @@ class _ImagePaintState extends State<ImagePaint> {
     }
     return CustomPaint(
       size: imageSize,
-      painter: ImagePainter(image: m.image, x: 0, y: 0, scale: sizeScale),
+      painter: ImagePainter(
+          image: m.image,
+          x: 0,
+          y: 0,
+          scale: sizeScale,
+          filterQuality: isLinux &&
+                  widget.ffi.canvasModel.viewStyle.style == kRemoteViewStyleAdaptive
+              ? FilterQuality.high
+              : null),
     );
   }
 
