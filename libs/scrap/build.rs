@@ -410,6 +410,9 @@ fn main() {
     } else if cfg!(target_os = "macos") {
         // Quartz is second because macOS is the (annoying) exception.
         println!("cargo:rustc-cfg=quartz");
+        // `cfg!(target_os)` is a runtime bool, so the call below still gets
+        // resolved when build.rs is compiled for a non-macOS host.
+        #[cfg(target_os = "macos")]
         compile_screencapturekit_bridge();
     } else if cfg!(unix) {
         // On UNIX we pray that X11 (with XCB) is available.
