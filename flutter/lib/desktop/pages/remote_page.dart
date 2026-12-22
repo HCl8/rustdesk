@@ -783,7 +783,7 @@ class _ImagePaintState extends State<ImagePaint> {
       final paintWidget =
           m.useTextureRender || widget.ffi.ffiModel.pi.forceTextureRender
               ? _BuildPaintTextureRender(
-                  c, s, Offset.zero, paintSize, isViewOriginal())
+                  c, s, Offset.zero, paintSize, isViewOriginal(), c.devicePixelRatio)
               : _buildScrollbarNonTextureRender(m, paintSize, s);
       return NotificationListener<ScrollNotification>(
           onNotification: (notification) {
@@ -812,7 +812,8 @@ class _ImagePaintState extends State<ImagePaint> {
                       isLinux ? c.y.toInt().toDouble() : c.y,
                     ),
                     c.size,
-                    isViewOriginal())
+                    isViewOriginal(),
+                    c.devicePixelRatio)
                 : _buildScrollAutoNonTextureRender(m, c, s);
         return mouseRegion(child: _buildListener(paintWidget));
       } else {
@@ -825,7 +826,12 @@ class _ImagePaintState extends State<ImagePaint> {
       ImageModel m, Size imageSize, double s) {
     return CustomPaint(
       size: imageSize,
-      painter: ImagePainter(image: m.image, x: 0, y: 0, scale: s),
+      painter: ImagePainter(
+          image: m.image,
+          x: 0,
+          y: 0,
+          scale: s,
+          devicePixelRatio: widget.ffi.canvasModel.devicePixelRatio),
     );
   }
 
@@ -844,12 +850,13 @@ class _ImagePaintState extends State<ImagePaint> {
           image: m.image,
           x: c.x / sizeScale,
           y: c.y / sizeScale,
-          scale: sizeScale),
+          scale: sizeScale,
+          devicePixelRatio: c.devicePixelRatio),
     );
   }
 
-  Widget _BuildPaintTextureRender(
-      CanvasModel c, double s, Offset offset, Size size, bool isViewOriginal) {
+  Widget _BuildPaintTextureRender(CanvasModel c, double s, Offset offset,
+      Size size, bool isViewOriginal, double dpr) {
     final ffiModel = c.parent.target!.ffiModel;
     final displays = ffiModel.pi.getCurDisplays();
     final children = <Widget>[];
@@ -865,6 +872,9 @@ class _ImagePaintState extends State<ImagePaint> {
       if (true) {
         // both "textureId.value != -1" and "true" seems ok
         final sizeScale = isPeerLinux ? s / displays[i].scale : s;
+        // Device pixels each frame pixel samples into. Exact 2x must not be
+        // interpolated, or the pixel doubling turns soft.
+        final sampledScale = sizeScale * dpr;
         children.add(Positioned(
           left: (displays[i].x - rect.left) * s + offset.dx,
           top: (displays[i].y - rect.top) * s + offset.dy,
@@ -872,8 +882,9 @@ class _ImagePaintState extends State<ImagePaint> {
           height: displays[i].height * sizeScale,
           child: Obx(() => Texture(
                 textureId: textureId.value,
-                filterQuality:
-                    isViewOriginal ? FilterQuality.none : FilterQuality.low,
+                filterQuality: isViewOriginal || isPixelDoubling(sampledScale)
+                    ? FilterQuality.none
+                    : FilterQuality.low,
               )),
         ));
       }

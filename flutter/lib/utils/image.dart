@@ -90,18 +90,36 @@ Future<ui.Image?> decodeImageFromPixels(
   return frameInfo.image;
 }
 
+/// Exact pixel doubling: each source pixel is sampled into a 2x2 block of
+/// device pixels. Any resampling filter only softens the result there, so
+/// nearest neighbor is the crisp choice.
+const double kPixelDoublingScale = 2.0;
+
+/// Tolerance for float scale math (custom scale percent / dpr * dpr).
+const double kPixelDoublingEpsilon = 0.02;
+
+/// Whether [deviceScale] (device pixels per source pixel) is exact 2x.
+bool isPixelDoubling(double deviceScale) =>
+    (deviceScale - kPixelDoublingScale).abs() <= kPixelDoublingEpsilon;
+
 class ImagePainter extends CustomPainter {
   ImagePainter({
     required this.image,
     required this.x,
     required this.y,
     required this.scale,
+    this.devicePixelRatio,
   });
 
   ui.Image? image;
   double x;
   double y;
   double scale;
+
+  /// Local display DPR. When set, `scale * devicePixelRatio` is the number of
+  /// device pixels each source pixel samples into, and exact 2x falls back to
+  /// nearest neighbor. Leave null to keep the legacy quality ramp (cursors).
+  final double? devicePixelRatio;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -121,6 +139,12 @@ class ImagePainter extends CustomPainter {
     // The canvas.drawImage will not work on web
     if (isWeb) {
       paint.filterQuality = FilterQuality.high;
+    }
+    // 2x pixel doubling wins over the ramps above (including the web one):
+    // each frame pixel is an exact 2x2 device block, so keep it unfiltered.
+    if (devicePixelRatio != null &&
+        isPixelDoubling(scale * devicePixelRatio!)) {
+      paint.filterQuality = FilterQuality.none;
     }
     canvas.drawImage(
         image!, Offset(x.toInt().toDouble(), y.toInt().toDouble()), paint);
