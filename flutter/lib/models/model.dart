@@ -2257,6 +2257,7 @@ class CanvasModel with ChangeNotifier {
   double _scale = 1.0;
   bool _locked = false;
   double _devicePixelRatio = 1.0;
+  double? _waylandVideoCanvasScale;
   Size _size = Size.zero;
   // the tabbar over the image
   // double tabBarHeight = 0.0;
@@ -2441,13 +2442,13 @@ class CanvasModel with ChangeNotifier {
     _devicePixelRatio = ui.window.devicePixelRatio;
     if (kIgnoreDpi) {
       if (style == kRemoteViewStyleOriginal) {
-        _scale = 1.0 / _devicePixelRatio;
+        _scale = _waylandVideoCanvasScale ?? 1.0 / _devicePixelRatio;
       } else if (_scale != 0 && style == kRemoteViewStyleCustom) {
         _scale /= _devicePixelRatio;
       }
     }
     _resetCanvasOffset(displayWidth, displayHeight);
-    final overflow = _x < 0 || y < 0;
+    final overflow = _waylandVideoCanvasScale == null && (_x < 0 || y < 0);
     if (_imageOverflow.value != overflow) {
       _imageOverflow.value = overflow;
     }
@@ -2458,6 +2459,16 @@ class CanvasModel with ChangeNotifier {
       parent.target?.inputModel.refreshMousePos();
     }
     tryUpdateScrollStyle(Duration.zero, style);
+  }
+
+  void setWaylandVideoCanvasScale(double? scale) {
+    if (_waylandVideoCanvasScale == scale) return;
+    _waylandVideoCanvasScale = scale;
+    if (_lastViewStyle.style != kRemoteViewStyleOriginal) return;
+    _scale = scale ?? 1.0 / _devicePixelRatio;
+    _resetCanvasOffset(getDisplayWidth(), getDisplayHeight());
+    _imageOverflow.value = scale == null && (_x < 0 || _y < 0);
+    notifyListeners();
   }
 
   _resetCanvasOffset(int displayWidth, int displayHeight) {
@@ -2772,7 +2783,7 @@ class CanvasModel with ChangeNotifier {
     _scale = _lastViewStyle.scale;
     _devicePixelRatio = ui.window.devicePixelRatio;
     if (kIgnoreDpi && _lastViewStyle.style == kRemoteViewStyleOriginal) {
-      _scale = 1.0 / _devicePixelRatio;
+      _scale = _waylandVideoCanvasScale ?? 1.0 / _devicePixelRatio;
     }
     _resetCanvasOffset(getDisplayWidth(), getDisplayHeight());
     bind.sessionSetViewStyle(sessionId: sessionId, value: _lastViewStyle.style);

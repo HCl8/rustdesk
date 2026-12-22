@@ -10,6 +10,7 @@ enum SvcStatus { notReady, connecting, ready }
 class StateGlobal {
   int _windowId = -1;
   final RxBool _fullscreen = false.obs;
+  final RxDouble waylandVideoScale = 0.0.obs;
   bool _isMinimized = false;
   final RxBool isMaximized = false.obs;
   final RxBool _showTabBar = true.obs;

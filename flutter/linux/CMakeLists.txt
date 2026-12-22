@@ -103,6 +103,26 @@ if(WAYLAND_CLIENT_FOUND AND WAYLAND_PROTOCOLS_DIR AND WAYLAND_SCANNER)
   endif()
 endif()
 
+if(WAYLAND_CLIENT_FOUND AND WAYLAND_SCANNER AND
+    EXISTS "${WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml")
+  set(WAYLAND_VIDEO_PROTOCOL_DIR "${CMAKE_CURRENT_BINARY_DIR}/wayland-video-protocols")
+  file(MAKE_DIRECTORY "${WAYLAND_VIDEO_PROTOCOL_DIR}")
+  foreach(protocol IN ITEMS
+      "${CMAKE_CURRENT_SOURCE_DIR}/protocols/fractional-scale-v1.xml"
+      "${WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml")
+    get_filename_component(name "${protocol}" NAME_WE)
+    set(header "${WAYLAND_VIDEO_PROTOCOL_DIR}/${name}-client-protocol.h")
+    set(code "${WAYLAND_VIDEO_PROTOCOL_DIR}/${name}-protocol.c")
+    add_custom_command(OUTPUT "${header}" "${code}"
+      COMMAND "${WAYLAND_SCANNER}" client-header "${protocol}" "${header}"
+      COMMAND "${WAYLAND_SCANNER}" private-code "${protocol}" "${code}"
+      DEPENDS "${protocol}"
+      VERBATIM)
+    list(APPEND WAYLAND_VIDEO_SOURCES "${header}" "${code}")
+  endforeach()
+  list(APPEND WAYLAND_VIDEO_SOURCES wayland_video.cc)
+endif()
+
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 
 # Define the application target. To change its name, change BINARY_NAME above,
@@ -117,6 +137,7 @@ add_executable(${BINARY_NAME}
   "bump_mouse_x11.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
   ${WAYLAND_PROTOCOL_SOURCES}
+  ${WAYLAND_VIDEO_SOURCES}
 )
 
 # Apply the standard set of build settings. This can be removed for applications
@@ -134,6 +155,14 @@ if(HAS_KEYBOARD_SHORTCUTS_INHIBIT)
   target_compile_definitions(${BINARY_NAME} PRIVATE HAS_KEYBOARD_SHORTCUTS_INHIBIT)
   target_include_directories(${BINARY_NAME} PRIVATE ${WAYLAND_GENERATED_DIR})
   target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::WAYLAND_CLIENT)
+endif()
+
+if(WAYLAND_VIDEO_SOURCES)
+  target_compile_definitions(${BINARY_NAME} PRIVATE HAS_WAYLAND_VIDEO)
+  target_include_directories(${BINARY_NAME} PRIVATE "${WAYLAND_VIDEO_PROTOCOL_DIR}")
+  target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::WAYLAND_CLIENT)
+  set_property(TARGET ${BINARY_NAME} APPEND_STRING PROPERTY LINK_FLAGS
+    " -Wl,--export-dynamic-symbol=rustdesk_wayland_video_submit")
 endif()
 
 # Run the Flutter tool portions of the build. This must not be removed.

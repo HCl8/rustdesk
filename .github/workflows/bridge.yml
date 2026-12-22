@@ -5,6 +5,9 @@ name: Build flutter-rust-bridge
 on:
   workflow_call:
     inputs:
+      linux-x64-only:
+        type: boolean
+        default: false
       # false for builds that publish: see the note above `jobs:` in flutter-build.yml.
       use-cache:
         type: boolean
@@ -42,6 +45,9 @@ jobs:
               flutter-version: "3.44.9",
               artifact-name: "bridge-artifact-flutter-3.44",
             }
+        exclude:
+          - job:
+              artifact-name: ${{ inputs.linux-x64-only && 'bridge-artifact-flutter-3.44' || '' }}
     steps:
       - name: Checkout source code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4

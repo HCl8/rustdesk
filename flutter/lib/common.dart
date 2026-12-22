@@ -3963,7 +3963,7 @@ Widget buildVirtualWindowFrame(BuildContext context, Widget child) {
   return Obx(
     () => Container(
       decoration: BoxDecoration(
-        color: isMainDesktopWindow
+        color: isMainDesktopWindow || stateGlobal.waylandVideoScale.value > 0
             ? Colors.transparent
             : Theme.of(context).colorScheme.background,
         border: Border.all(

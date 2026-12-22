@@ -1,6 +1,9 @@
 #include "my_application.h"
 
 #include "bump_mouse.h"
+#ifdef HAS_WAYLAND_VIDEO
+#include "wayland_video.h"
+#endif
 
 #include <flutter_linux/flutter_linux.h>
 #ifdef GDK_WINDOWING_X11
@@ -102,6 +105,9 @@ static void on_subwindow_created(FlPluginRegistry* registry) {
   FlView* view = FL_VIEW(registry);
   GtkWidget* toplevel = gtk_widget_get_toplevel(GTK_WIDGET(view));
   if (toplevel != NULL && GTK_IS_WINDOW(toplevel)) {
+#ifdef HAS_WAYLAND_VIDEO
+    wayland_video_register(GTK_WINDOW(toplevel), view);
+#endif
     FlMethodChannel* channel = side_buttons_create_channel(fl_view_get_engine(view));
     if (channel == NULL) return;
     side_buttons_init_for_window(GTK_WINDOW(toplevel), channel);

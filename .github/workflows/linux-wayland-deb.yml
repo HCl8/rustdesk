@@ -1,0 +1,107 @@
+name: Linux Wayland deb
+
+on:
+  push:
+    branches: [linux-wayland-fractional]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-wayland-deb-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      linux-x64-only: true
+
+  deb:
+    needs: bridge
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: .
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
+            libwayland-dev libx11-dev wayland-protocols libasound2-dev liblzma-dev
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: 3.24.5
+          cache: true
+
+      - name: Extract the matching upstream RustDesk package
+        shell: bash
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/upstream.deb" \
+            https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.deb
+          echo "351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f  $RUNNER_TEMP/upstream.deb" | sha256sum -c -
+          dpkg-deb --raw-extract "$RUNNER_TEMP/upstream.deb" "$RUNNER_TEMP/deb"
+          install -Dm644 "$RUNNER_TEMP/deb/usr/share/rustdesk/lib/librustdesk.so" \
+            target/release/liblibrustdesk.so
+
+      - name: Build the Linux Flutter client
+        shell: bash
+        working-directory: flutter
+        run: |
+          git -C "$FLUTTER_ROOT" apply "$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          flutter pub get --enforce-lockfile
+          texture_plugin=$(python3 - <<'PYPLUGIN'
+          import json
+          from pathlib import Path
+          from urllib.parse import unquote, urlparse
+          config = Path('.dart_tool/package_config.json')
+          packages = json.loads(config.read_text())['packages']
+          uri = urlparse(next(p['rootUri'] for p in packages if p['name'] == 'texture_rgba_renderer'))
+          plugin = Path(unquote(uri.path))
+          print((config.parent / plugin).resolve())
+          PYPLUGIN
+          )
+          git -C "$texture_plugin" apply "$GITHUB_WORKSPACE/.github/patches/linux-wayland-texture.diff"
+          flutter build linux --release --no-pub
+          nm -D build/linux/x64/release/bundle/rustdesk | grep -w rustdesk_wayland_video_submit
+          nm -D build/linux/x64/release/bundle/lib/libtexture_rgba_renderer_plugin.so | grep -w rustdesk_wayland_video_submit
+
+      - name: Package and verify amd64 deb
+        shell: bash
+        run: |
+          version="1.5.5+wayland.${GITHUB_RUN_NUMBER}"
+          package="rustdesk_${version}_amd64.deb"
+          bundle=flutter/build/linux/x64/release/bundle
+          root="$RUNNER_TEMP/deb"
+          cmp "$bundle/lib/librustdesk.so" "$root/usr/share/rustdesk/lib/librustdesk.so"
+          rm -rf "$root/usr/share/rustdesk/data/flutter_assets"
+          cp -a "$bundle/." "$root/usr/share/rustdesk/"
+          sed -i "s/^Version:.*/Version: $version/" "$root/DEBIAN/control"
+          sed -i '/^Depends:/s/$/, libwayland-client0/' "$root/DEBIAN/control"
+          (
+            cd "$root"
+            find . -path ./DEBIAN -prune -o -type f -printf '%P\0' | sort -z | xargs -0 md5sum > DEBIAN/md5sums
+          )
+          mkdir -p dist
+          dpkg-deb --root-owner-group --build "$root" "dist/$package"
+          test "$(dpkg-deb -f "dist/$package" Package)" = rustdesk
+          test "$(dpkg-deb -f "dist/$package" Architecture)" = amd64
+          test "$(dpkg-deb -f "dist/$package" Version)" = "$version"
+          (cd dist && sha256sum "$package" > "$package.sha256")
+
+      - name: Upload amd64 deb
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rustdesk-linux-wayland-amd64-deb
+          path: dist/
+          if-no-files-found: error

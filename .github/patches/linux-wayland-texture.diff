@@ -1,0 +1,13 @@
+--- a/linux/texture_rgba_renderer_plugin.cc
++++ b/linux/texture_rgba_renderer_plugin.cc
+@@ -143,2 +143,4 @@
+ extern "C" {
++   void rustdesk_wayland_video_submit(void*, const uint8_t*, int, int, int) __attribute__((weak));
++
+    void FlutterRgbaRendererPluginOnRgba(void *texture_rgba_ptr, const uint8_t *buffer, int len, int width, int height, int stride_align) {
+@@ -148,2 +150,5 @@
+         return;
++      }
++      if (rustdesk_wayland_video_submit) {
++        rustdesk_wayland_video_submit(texture_rgba_ptr, buffer, len, width, height);
+       }

@@ -589,7 +589,11 @@ class _DesktopTabState extends State<DesktopTab>
               }
             }())));
     if (tabType == DesktopTabType.remoteScreen) {
-      return Container(color: kColorCanvas, child: child);
+      return Obx(() => Container(
+          color: stateGlobal.waylandVideoScale.value > 0
+              ? Colors.transparent
+              : kColorCanvas,
+          child: child));
     } else {
       return child;
     }
