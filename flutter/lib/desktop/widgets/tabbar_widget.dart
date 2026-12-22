@@ -528,7 +528,7 @@ class _DesktopTabState extends State<DesktopTab>
         if (stateGlobal.showTabBar.isTrue &&
             !(kUseCompatibleUiMode && isHideSingleItem())) {
           final showBottomDivider = _showTabBarBottomDivider(tabType);
-          return SizedBox(
+          final bar = SizedBox(
             height: _kTabBarHeight,
             child: Column(
               children: [
@@ -544,6 +544,10 @@ class _DesktopTabState extends State<DesktopTab>
               ],
             ),
           );
+          return stateGlobal.waylandVideoScale.value > 0
+              ? ColoredBox(
+                  color: Theme.of(context).colorScheme.background, child: bar)
+              : bar;
         } else {
           return Offstage();
         }

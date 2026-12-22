@@ -1,8 +1,8 @@
 import 'package:flutter/widgets.dart';
 
 /// Restricts the native video layer to a window with one remote session.
-class WaylandFullscreenVideoScope extends InheritedWidget {
-  const WaylandFullscreenVideoScope({
+class WaylandVideoScope extends InheritedWidget {
+  const WaylandVideoScope({
     required this.allowed,
     required super.child,
     super.key,
@@ -11,11 +11,11 @@ class WaylandFullscreenVideoScope extends InheritedWidget {
   final bool allowed;
 
   static bool allows(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<WaylandFullscreenVideoScope>()
+      context.dependOnInheritedWidgetOfExactType<WaylandVideoScope>()
           ?.allowed ??
       false;
 
   @override
-  bool updateShouldNotify(WaylandFullscreenVideoScope oldWidget) =>
+  bool updateShouldNotify(WaylandVideoScope oldWidget) =>
       allowed != oldWidget.allowed;
 }

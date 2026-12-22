@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show min;
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
@@ -23,7 +24,7 @@ import '../../utils/image.dart';
 import '../widgets/remote_toolbar.dart';
 import '../widgets/kb_layout_type_chooser.dart';
 import '../widgets/tabbar_widget.dart';
-import '../widgets/wayland_fullscreen_video.dart';
+import '../widgets/wayland_video_scope.dart';
 import 'macos_full_screen_focus_recovery.dart';
 
 import 'package:flutter_hbb/native/custom_cursor.dart'
@@ -1117,46 +1118,81 @@ class _ImagePaintState extends State<ImagePaint> {
   static const _waylandChannel =
       MethodChannel('org.rustdesk.rustdesk/wayland_video');
   static _ImagePaintState? _waylandChannelOwner;
-  ({int texture, int width, int height, double remoteScale})? _waylandRequest;
+  static int _nextWaylandVideoRequest = 0;
+  ({int texture, int width, int height, double remoteScale, bool adaptive, Rect bounds})?
+      _waylandRequest;
+  int _waylandRequestId = 0;
+  Timer? _waylandRefreshTimer;
 
-  void _requestWaylandVideo(Display? display, int? texture) {
-    final request = display != null && texture != null && texture > 0
-        ? (
-            texture: texture,
-            width: display.width,
-            height: display.height,
-            remoteScale: widget.ffi.ffiModel.isPeerLinux ? display.scale : 1.0,
-          )
-        : null;
-    if (request == _waylandRequest) return;
-    _waylandRequest = request;
+  void _requestWaylandVideo(
+      BuildContext layoutContext, Display? display, int? texture,
+      {required bool adaptive}) {
     SchedulerBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || _waylandRequest != request) return;
-      if (request == null) {
+      if (!mounted || !layoutContext.mounted) return;
+      final box = layoutContext.findRenderObject();
+      if (display == null || texture == null || texture <= 0 ||
+          box is! RenderBox || !box.hasSize || box.size.isEmpty) {
+        _waylandRequest = null;
         _stopWaylandVideo();
         return;
       }
+      final bounds = box.localToGlobal(Offset.zero) & box.size;
+      final request = (
+        texture: texture,
+        width: display.width,
+        height: display.height,
+        remoteScale: widget.ffi.ffiModel.isPeerLinux ? display.scale : 1.0,
+        adaptive: adaptive,
+        bounds: Rect.fromLTRB(bounds.left.roundToDouble(),
+            bounds.top.roundToDouble(), bounds.right.roundToDouble(),
+            bounds.bottom.roundToDouble()),
+      );
+      if (request == _waylandRequest) return;
+      _waylandRequest = request;
+      _waylandRequestId = ++_nextWaylandVideoRequest;
       if (_waylandChannelOwner != this) {
         _waylandChannelOwner = this;
         _waylandChannel.setMethodCallHandler((call) async {
           final current = _waylandRequest;
           if (!mounted || current == null || call.method != 'state' ||
-              call.arguments['texture'] != current.texture) {
+              call.arguments['request'] != _waylandRequestId) {
             return;
           }
           final scale = call.arguments['scale'] as double;
-          widget.ffi.canvasModel.setWaylandVideoCanvasScale(
-              scale > 0 ? current.remoteScale / scale : null);
+          if (scale > 0) {
+            _waylandRefreshTimer?.cancel();
+            final width = call.arguments['imageWidth'] as double;
+            final height = call.arguments['imageHeight'] as double;
+            widget.ffi.canvasModel.setWaylandVideoCanvasScale(
+                min(width / current.width, height / current.height) *
+                    current.remoteScale,
+                offset: Offset(call.arguments['imageX'] as double,
+                    call.arguments['imageY'] as double));
+          } else {
+            widget.ffi.canvasModel.setWaylandVideoCanvasScale(null);
+          }
           stateGlobal.waylandVideoScale.value = scale;
         });
       }
-      widget.ffi.canvasModel.setWaylandVideoCanvasScale(null);
-      stateGlobal.waylandVideoScale.value = 0;
       try {
         await _waylandChannel.invokeMethod<void>('setTexture', {
+          'request': _waylandRequestId,
           'texture': request.texture,
           'width': request.width,
           'height': request.height,
+          'x': request.bounds.left.toInt(),
+          'y': request.bounds.top.toInt(),
+          'logicalWidth': request.bounds.width.toInt(),
+          'logicalHeight': request.bounds.height.toInt(),
+          'adaptive': request.adaptive ? 1 : 0,
+        });
+        if (!mounted || _waylandRequest != request) return;
+        _waylandRefreshTimer?.cancel();
+        _waylandRefreshTimer = Timer(const Duration(milliseconds: 180), () {
+          if (mounted && _waylandRequest == request &&
+              stateGlobal.waylandVideoScale.value == 0) {
+            sessionRefreshVideo(widget.ffi.sessionId, widget.ffi.ffiModel.pi);
+          }
         });
       } on MissingPluginException {
         // X11 and builds without the Wayland protocols use Flutter textures.
@@ -1165,6 +1201,7 @@ class _ImagePaintState extends State<ImagePaint> {
   }
 
   void _stopWaylandVideo({bool restoreCanvas = true}) {
+    _waylandRefreshTimer?.cancel();
     if (_waylandChannelOwner != this) return;
     _waylandChannelOwner = null;
     stateGlobal.waylandVideoScale.value = 0;
@@ -1195,7 +1232,7 @@ class _ImagePaintState extends State<ImagePaint> {
     final m = Provider.of<ImageModel>(context);
     final c = Provider.of<CanvasModel>(context);
     if (!isLinux) return _buildImage(context, m, c, false);
-    final allowed = WaylandFullscreenVideoScope.allows(context);
+    final allowed = WaylandVideoScope.allows(context);
     return Obx(() {
       final fullscreen = stateGlobal.fullscreen.value;
       final nativeScale = stateGlobal.waylandVideoScale.value;
@@ -1203,17 +1240,22 @@ class _ImagePaintState extends State<ImagePaint> {
       final displays = peer.pi.getCurDisplays();
       final displayIndex = peer.pi.currentDisplay;
       final useTexture = m.useTextureRender || peer.pi.forceTextureRender;
+      final style = c.viewStyle.style;
+      final adaptive = style == kRemoteViewStyleAdaptive;
       final eligible = allowed &&
-          fullscreen &&
           useTexture &&
-          c.viewStyle.style == kRemoteViewStyleOriginal &&
+          (adaptive || (fullscreen && style == kRemoteViewStyleOriginal)) &&
           displays.length == 1 && displayIndex != kAllDisplayValue;
       final texture = eligible
           ? widget.ffi.textureModel.getTextureId(displayIndex).value
           : null;
-      _requestWaylandVideo(eligible ? displays.single : null, texture);
-      return _buildImage(context, m, c,
+      final image = _buildImage(context, m, c,
           eligible && texture != null && texture > 0 && nativeScale > 0);
+      return LayoutBuilder(builder: (layoutContext, _) {
+        _requestWaylandVideo(layoutContext, eligible ? displays.single : null,
+            texture, adaptive: adaptive);
+        return image;
+      });
     });
   }
 
@@ -1395,7 +1437,10 @@ class _ImagePaintState extends State<ImagePaint> {
           image: m.image,
           x: c.x / sizeScale,
           y: c.y / sizeScale,
-          scale: sizeScale),
+          scale: sizeScale,
+          filterQuality: isLinux && c.viewStyle.style == kRemoteViewStyleAdaptive
+              ? FilterQuality.high
+              : null),
     );
   }
 
@@ -1424,8 +1469,11 @@ class _ImagePaintState extends State<ImagePaint> {
           child: _trackCursorDisplay(
             Obx(() => Texture(
                   textureId: textureId.value,
-                  filterQuality:
-                      isViewOriginal ? FilterQuality.none : FilterQuality.low,
+                  filterQuality: isViewOriginal
+                      ? FilterQuality.none
+                      : isLinux && c.viewStyle.style == kRemoteViewStyleAdaptive
+                          ? FilterQuality.high
+                          : FilterQuality.low,
                 )),
             displays[i],
           ),

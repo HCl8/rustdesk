@@ -96,7 +96,10 @@ class ImagePainter extends CustomPainter {
     required this.x,
     required this.y,
     required this.scale,
+    this.filterQuality,
   });
+
+  final FilterQuality? filterQuality;
 
   ui.Image? image;
   double x;
@@ -122,6 +125,7 @@ class ImagePainter extends CustomPainter {
     if (isWeb) {
       paint.filterQuality = FilterQuality.high;
     }
+    paint.filterQuality = filterQuality ?? paint.filterQuality;
     canvas.drawImage(
         image!, Offset(x.toInt().toDouble(), y.toInt().toDouble()), paint);
   }

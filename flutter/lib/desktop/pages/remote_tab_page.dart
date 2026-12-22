@@ -12,7 +12,7 @@ import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/desktop/pages/remote_page.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
-import '../widgets/wayland_fullscreen_video.dart';
+import '../widgets/wayland_video_scope.dart';
 import 'package:flutter_hbb/desktop/widgets/material_mod_popup_menu.dart'
     as mod_menu;
 import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
@@ -221,7 +221,7 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
       ),
     );
     final tabWidget = isLinux
-        ? Obx(() => WaylandFullscreenVideoScope(
+        ? Obx(() => WaylandVideoScope(
             allowed: tabController.state.value.tabs.length == 1,
             child: buildVirtualWindowFrame(context, child)))
         : workaroundWindowBorder(

@@ -120,7 +120,7 @@ if(WAYLAND_CLIENT_FOUND AND WAYLAND_SCANNER AND
       VERBATIM)
     list(APPEND WAYLAND_VIDEO_SOURCES "${header}" "${code}")
   endforeach()
-  list(APPEND WAYLAND_VIDEO_SOURCES wayland_video.cc)
+  list(APPEND WAYLAND_VIDEO_SOURCES wayland_video.cc wayland_video_scaler.cc)
 endif()
 
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")

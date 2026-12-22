@@ -2258,6 +2258,7 @@ class CanvasModel with ChangeNotifier {
   bool _locked = false;
   double _devicePixelRatio = 1.0;
   double? _waylandVideoCanvasScale;
+  Offset? _waylandVideoCanvasOffset;
   Size _size = Size.zero;
   // the tabbar over the image
   // double tabBarHeight = 0.0;
@@ -2424,6 +2425,8 @@ class CanvasModel with ChangeNotifier {
     }
     if (_lastViewStyle.style != viewStyle.style) {
       _resetScroll();
+      _waylandVideoCanvasScale = null;
+      _waylandVideoCanvasOffset = null;
     }
     _lastViewStyle = viewStyle;
     _scale = viewStyle.scale;
@@ -2440,9 +2443,11 @@ class CanvasModel with ChangeNotifier {
     }
 
     _devicePixelRatio = ui.window.devicePixelRatio;
-    if (kIgnoreDpi) {
+    if (_waylandVideoCanvasScale != null) {
+      _scale = _waylandVideoCanvasScale!;
+    } else if (kIgnoreDpi) {
       if (style == kRemoteViewStyleOriginal) {
-        _scale = _waylandVideoCanvasScale ?? 1.0 / _devicePixelRatio;
+        _scale = 1.0 / _devicePixelRatio;
       } else if (_scale != 0 && style == kRemoteViewStyleCustom) {
         _scale /= _devicePixelRatio;
       }
@@ -2461,19 +2466,23 @@ class CanvasModel with ChangeNotifier {
     tryUpdateScrollStyle(Duration.zero, style);
   }
 
-  void setWaylandVideoCanvasScale(double? scale) {
-    if (_waylandVideoCanvasScale == scale) return;
+  void setWaylandVideoCanvasScale(double? scale, {Offset? offset}) {
+    if (_waylandVideoCanvasScale == scale && _waylandVideoCanvasOffset == offset) {
+      return;
+    }
+    final original = _lastViewStyle.style == kRemoteViewStyleOriginal;
+    if (!original && _lastViewStyle.style != kRemoteViewStyleAdaptive) return;
     _waylandVideoCanvasScale = scale;
-    if (_lastViewStyle.style != kRemoteViewStyleOriginal) return;
-    _scale = scale ?? 1.0 / _devicePixelRatio;
+    _waylandVideoCanvasOffset = offset;
+    _scale = scale ?? (original ? 1.0 / _devicePixelRatio : _lastViewStyle.scale);
     _resetCanvasOffset(getDisplayWidth(), getDisplayHeight());
     _imageOverflow.value = scale == null && (_x < 0 || _y < 0);
     notifyListeners();
   }
 
   _resetCanvasOffset(int displayWidth, int displayHeight) {
-    _x = (size.width - displayWidth * _scale) / 2;
-    _y = (size.height - displayHeight * _scale) / 2;
+    _x = _waylandVideoCanvasOffset?.dx ?? (size.width - displayWidth * _scale) / 2;
+    _y = _waylandVideoCanvasOffset?.dy ?? (size.height - displayHeight * _scale) / 2;
     if (isMobile) {
       _moveToCenterCursor();
     }
@@ -2782,8 +2791,10 @@ class CanvasModel with ChangeNotifier {
   reset() {
     _scale = _lastViewStyle.scale;
     _devicePixelRatio = ui.window.devicePixelRatio;
-    if (kIgnoreDpi && _lastViewStyle.style == kRemoteViewStyleOriginal) {
-      _scale = _waylandVideoCanvasScale ?? 1.0 / _devicePixelRatio;
+    if (_waylandVideoCanvasScale != null) {
+      _scale = _waylandVideoCanvasScale!;
+    } else if (kIgnoreDpi && _lastViewStyle.style == kRemoteViewStyleOriginal) {
+      _scale = 1.0 / _devicePixelRatio;
     }
     _resetCanvasOffset(getDisplayWidth(), getDisplayHeight());
     bind.sessionSetViewStyle(sessionId: sessionId, value: _lastViewStyle.style);
