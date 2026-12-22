@@ -732,11 +732,13 @@ class _RemotePageState extends State<RemotePage>
           setRemoteState: setState,
         );
 
-    bodyWidget(Color canvasColor) {
+    bodyWidget() {
       return Stack(
         children: [
-          Container(
-              color: canvasColor,
+          Obx(() => Container(
+              color: stateGlobal.waylandVideoScale.value > 0
+                  ? Colors.transparent
+                  : kColorCanvas,
               child: RawKeyFocusScope(
                   focusNode: _rawKeyFocusNode,
                   onFocusChange: (bool imageFocused) {
@@ -760,7 +762,7 @@ class _RemotePageState extends State<RemotePage>
                     }
                   },
                   inputModel: _ffi.inputModel,
-                  child: getBodyForDesktop(context))),
+                  child: getBodyForDesktop(context)))),
           Stack(
             children: [
               _ffi.ffiModel.pi.isSet.isTrue &&
@@ -800,41 +802,38 @@ class _RemotePageState extends State<RemotePage>
       );
     }
 
-    return Obx(() {
-      final nativeVideo = stateGlobal.waylandVideoScale.value > 0;
-      final canvasColor = nativeVideo ? Colors.transparent : kColorCanvas;
-      return Scaffold(
-        backgroundColor: nativeVideo
-            ? Colors.transparent
-            : Theme.of(context).colorScheme.background,
-        body: Obx(() {
-          final imageReady = _ffi.ffiModel.pi.isSet.isTrue &&
-              _ffi.ffiModel.waitForFirstImage.isFalse;
-          if (imageReady) {
-            // If the privacy mode(disable physical displays) is switched,
-            // we should not dismiss the dialog immediately.
-            if (DateTime.now().difference(togglePrivacyModeTime) >
-                const Duration(milliseconds: 3000)) {
-              // `dismissAll()` is to ensure that the state is clean.
-              // It's ok to call dismissAll() here.
-              _ffi.dialogManager.dismissAll();
-              // Recreate the block state to refresh the state.
-              _blockableOverlayState = BlockableOverlayState();
-              _blockableOverlayState.applyFfi(_ffi);
-            }
-            // Block the whole `bodyWidget()` when dialog shows.
-            return BlockableOverlay(
-              underlying: bodyWidget(canvasColor),
-              state: _blockableOverlayState,
-            );
-          } else {
-            // `_blockableOverlayState` is not recreated here.
-            // The toolbar's block state won't work properly when reconnecting, but that's okay.
-            return bodyWidget(canvasColor);
-          }
-        }),
-      );
+    final body = Obx(() {
+      final imageReady = _ffi.ffiModel.pi.isSet.isTrue &&
+          _ffi.ffiModel.waitForFirstImage.isFalse;
+      if (imageReady) {
+        // If the privacy mode(disable physical displays) is switched,
+        // we should not dismiss the dialog immediately.
+        if (DateTime.now().difference(togglePrivacyModeTime) >
+            const Duration(milliseconds: 3000)) {
+          // `dismissAll()` is to ensure that the state is clean.
+          // It's ok to call dismissAll() here.
+          _ffi.dialogManager.dismissAll();
+          // Recreate the block state to refresh the state.
+          _blockableOverlayState = BlockableOverlayState();
+          _blockableOverlayState.applyFfi(_ffi);
+        }
+        // Block the whole `bodyWidget()` when dialog shows.
+        return BlockableOverlay(
+          underlying: bodyWidget(),
+          state: _blockableOverlayState,
+        );
+      } else {
+        // `_blockableOverlayState` is not recreated here.
+        // The toolbar's block state won't work properly when reconnecting, but that's okay.
+        return bodyWidget();
+      }
     });
+    return Obx(() => Scaffold(
+          backgroundColor: stateGlobal.waylandVideoScale.value > 0
+              ? Colors.transparent
+              : Theme.of(context).colorScheme.background,
+          body: body,
+        ));
   }
 
   @override
@@ -1115,14 +1114,19 @@ class ImagePaint extends StatefulWidget {
 class _ImagePaintState extends State<ImagePaint> {
   bool _lastRemoteCursorMoved = false;
   final _cursorDisplayScale = 1.0.obs;
-  static const _waylandChannel = MethodChannel('org.rustdesk.rustdesk/wayland_video');
+  static const _waylandChannel =
+      MethodChannel('org.rustdesk.rustdesk/wayland_video');
+  static _ImagePaintState? _waylandChannelOwner;
   ({int texture, int width, int height, double remoteScale})? _waylandRequest;
-  bool _ownsWaylandChannel = false;
 
   void _requestWaylandVideo(Display? display, int? texture) {
     final request = display != null && texture != null && texture > 0
-        ? (texture: texture, width: display.width, height: display.height,
-            remoteScale: widget.ffi.ffiModel.isPeerLinux ? display.scale : 1.0)
+        ? (
+            texture: texture,
+            width: display.width,
+            height: display.height,
+            remoteScale: widget.ffi.ffiModel.isPeerLinux ? display.scale : 1.0,
+          )
         : null;
     if (request == _waylandRequest) return;
     _waylandRequest = request;
@@ -1132,12 +1136,14 @@ class _ImagePaintState extends State<ImagePaint> {
         _stopWaylandVideo();
         return;
       }
-      if (!_ownsWaylandChannel) {
-        _ownsWaylandChannel = true;
+      if (_waylandChannelOwner != this) {
+        _waylandChannelOwner = this;
         _waylandChannel.setMethodCallHandler((call) async {
           final current = _waylandRequest;
           if (!mounted || current == null || call.method != 'state' ||
-              call.arguments['texture'] != current.texture) return;
+              call.arguments['texture'] != current.texture) {
+            return;
+          }
           final scale = call.arguments['scale'] as double;
           widget.ffi.canvasModel.setWaylandVideoCanvasScale(
               scale > 0 ? current.remoteScale / scale : null);
@@ -1159,12 +1165,13 @@ class _ImagePaintState extends State<ImagePaint> {
   }
 
   void _stopWaylandVideo({bool restoreCanvas = true}) {
-    if (!_ownsWaylandChannel) return;
-    _ownsWaylandChannel = false;
+    if (_waylandChannelOwner != this) return;
+    _waylandChannelOwner = null;
     stateGlobal.waylandVideoScale.value = 0;
     if (restoreCanvas) widget.ffi.canvasModel.setWaylandVideoCanvasScale(null);
     _waylandChannel.setMethodCallHandler(null);
-    unawaited(_waylandChannel.invokeMethod<void>('setTexture', {'texture': 0})
+    unawaited(_waylandChannel
+        .invokeMethod<void>('setTexture', {'texture': 0})
         .onError<MissingPluginException>((_, __) {}));
   }
 
@@ -1175,7 +1182,6 @@ class _ImagePaintState extends State<ImagePaint> {
         _stopWaylandVideo(restoreCanvas: false));
     super.dispose();
   }
-
 
   String get id => widget.id;
   RxBool get zoomCursor => widget.zoomCursor;
@@ -1197,7 +1203,9 @@ class _ImagePaintState extends State<ImagePaint> {
       final displays = peer.pi.getCurDisplays();
       final displayIndex = peer.pi.currentDisplay;
       final useTexture = m.useTextureRender || peer.pi.forceTextureRender;
-      final eligible = allowed && fullscreen && useTexture &&
+      final eligible = allowed &&
+          fullscreen &&
+          useTexture &&
           c.viewStyle.style == kRemoteViewStyleOriginal &&
           displays.length == 1 && displayIndex != kAllDisplayValue;
       final texture = eligible
@@ -1221,7 +1229,9 @@ class _ImagePaintState extends State<ImagePaint> {
           double getCursorScale() {
             var c = Provider.of<CanvasModel>(context);
             if (isDesktop) {
-              return _getDesktopCursorScale(c, dpr);
+              final nativeScale = stateGlobal.waylandVideoScale.value;
+              return _getDesktopCursorScale(
+                  c, nativeVideo && nativeScale > 0 ? nativeScale : dpr);
             } else {
               return zoomCursor.value || isViewOriginal() ? s : 1.0;
             }
@@ -1254,7 +1264,9 @@ class _ImagePaintState extends State<ImagePaint> {
               child: child);
         });
     if (nativeVideo) {
-      return mouseRegion(child: _buildListener(const SizedBox.expand()));
+      return mouseRegion(
+          child: _buildListener(const ColoredBox(
+              color: Colors.transparent, child: SizedBox.expand())));
     }
     if (c.imageOverflow.isTrue && c.scrollStyle != ScrollStyle.scrollauto) {
       final paintWidth = c.getDisplayWidth() * s;

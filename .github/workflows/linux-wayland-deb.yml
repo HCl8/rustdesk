@@ -35,7 +35,8 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
-            libwayland-dev libx11-dev wayland-protocols libasound2-dev liblzma-dev
+            libwayland-dev libx11-dev wayland-protocols libasound2-dev liblzma-dev \
+            libayatana-appindicator3-dev
 
       - name: Install Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -58,7 +59,11 @@ jobs:
         shell: bash
         working-directory: flutter
         run: |
-          git -C "$FLUTTER_ROOT" apply "$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          flutter_sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          sdk_patch="$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          if ! git -C "$flutter_sdk" apply --reverse --check "$sdk_patch" 2>/dev/null; then
+            git -C "$flutter_sdk" apply "$sdk_patch"
+          fi
           flutter pub get --enforce-lockfile
           texture_plugin=$(python3 - <<'PYPLUGIN'
           import json
@@ -71,7 +76,10 @@ jobs:
           print((config.parent / plugin).resolve())
           PYPLUGIN
           )
-          git -C "$texture_plugin" apply "$GITHUB_WORKSPACE/.github/patches/linux-wayland-texture.diff"
+          plugin_patch="$GITHUB_WORKSPACE/.github/patches/linux-wayland-texture.diff"
+          if ! git -C "$texture_plugin" apply --reverse --check "$plugin_patch" 2>/dev/null; then
+            git -C "$texture_plugin" apply "$plugin_patch"
+          fi
           flutter build linux --release --no-pub
           nm -D build/linux/x64/release/bundle/rustdesk | grep -w rustdesk_wayland_video_submit
           nm -D build/linux/x64/release/bundle/lib/libtexture_rgba_renderer_plugin.so | grep -w rustdesk_wayland_video_submit

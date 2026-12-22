@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -54,6 +55,8 @@ struct Video {
   int height = 0;
   int logical_width = 0;
   int logical_height = 0;
+  int buffer_width = 0;
+  int buffer_height = 0;
   uint32_t scale = 0;
   uint32_t reported_scale = 0;
   guint timer = 0;
@@ -172,7 +175,7 @@ bool Video::open_surface(GdkWindow* gdk_window) {
 }
 
 bool Video::allocate_buffers() {
-  size_t size = size_t(width) * height * sizeof(uint32_t);
+  size_t size = size_t(buffer_width) * buffer_height * sizeof(uint32_t);
   for (auto& buffer : buffers) {
     int fd = memfd_create("rustdesk-video", MFD_CLOEXEC);
     if (fd < 0) return false;
@@ -189,7 +192,8 @@ bool Video::allocate_buffers() {
     close(fd);
     buffer.pixels = static_cast<uint32_t*>(pixels);
     buffer.size = size;
-    buffer.handle = wl_shm_pool_create_buffer(pool, 0, width, height, width * 4, WL_SHM_FORMAT_XRGB8888);
+    buffer.handle = wl_shm_pool_create_buffer(pool, 0, buffer_width, buffer_height,
+                                               buffer_width * 4, WL_SHM_FORMAT_XRGB8888);
     wl_shm_pool_destroy(pool);
     wl_buffer_add_listener(buffer.handle, &release_listener, &buffer);
   }
@@ -212,9 +216,12 @@ bool Video::update() {
   const int h = gtk_widget_get_allocated_height(view);
   // The surface size is integral in Wayland. Allow the one logical pixel
   // needed to represent a fullscreen extent such as 2880 / 1.75.
-  if (!scale || scale % kScaleUnit == 0 ||
-      std::abs(double(width) * kScaleUnit / scale - w) >= 1 ||
-      std::abs(double(height) * kScaleUnit / scale - h) >= 1) {
+  const int pixel_width = std::lround(double(w) * scale / kScaleUnit);
+  const int pixel_height = std::lround(double(h) * scale / kScaleUnit);
+  const bool matches = scale && scale % kScaleUnit != 0 &&
+      pixel_width >= width && pixel_width - width <= 1 &&
+      pixel_height >= height && pixel_height - height <= 1;
+  if (!matches || (bound && (pixel_width != buffer_width || pixel_height != buffer_height))) {
     if (bound) {
       send_state(0);
       wl_surface_attach(surface, nullptr, 0, 0);
@@ -223,11 +230,17 @@ bool Video::update() {
       frame_callback = nullptr;
       release_buffers();
     }
-    return true;
+    if (!matches) return true;
   }
-  if (!bound && !allocate_buffers()) {
-    close_surface();
-    return false;
+  if (!bound) {
+    // KWin snaps the integral viewport destination to physical pixels. Fill
+    // any extra edge pixel in the buffer instead of stretching the frame.
+    buffer_width = pixel_width;
+    buffer_height = pixel_height;
+    if (!allocate_buffers()) {
+      close_surface();
+      return false;
+    }
   }
   {
     std::lock_guard<std::mutex> lock(frames_mutex);
@@ -238,7 +251,7 @@ bool Video::update() {
       logical_height = h;
     }
     wl_surface_attach(surface, pending->handle, 0, 0);
-    wl_surface_damage_buffer(surface, 0, 0, width, height);
+    wl_surface_damage_buffer(surface, 0, 0, buffer_width, buffer_height);
     frame_callback = wl_surface_frame(surface);
     wl_callback_add_listener(frame_callback, &frame_listener, this);
     wl_surface_commit(surface);
@@ -314,9 +327,14 @@ extern "C" void rustdesk_wayland_video_submit(void* texture, const uint8_t* rgba
     if (buffer.busy) continue;
     // The Rust decoder's ABGR format is RGBA in memory on Linux amd64.
     // Wayland XRGB8888 is BGRX in memory.
-    for (int i = 0; i < width * height; ++i) {
-      const uint8_t* pixel = rgba + i * 4;
-      buffer.pixels[i] = (uint32_t(pixel[0]) << 16) | (uint32_t(pixel[1]) << 8) | pixel[2];
+    for (int y = 0; y < v.buffer_height; ++y) {
+      const auto* source = rgba + size_t(std::min(y, height - 1)) * width * 4;
+      auto* destination = buffer.pixels + size_t(y) * v.buffer_width;
+      for (int x = 0; x < width; ++x) {
+        destination[x] = (uint32_t(source[0]) << 16) | (uint32_t(source[1]) << 8) | source[2];
+        source += 4;
+      }
+      if (v.buffer_width > width) destination[width] = destination[width - 1];
     }
     v.pending = &buffer;
     return;
